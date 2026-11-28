@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <base href="/homeward/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="归途 Homeward：给人生目标的一张车票，记下时间、路程与攒下的钱。">
+  <meta name="theme-color" content="#F6F1E8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15130F" media="(prefers-color-scheme: dark)">
+
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="归途">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>归途 Homeward</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    :root { --bg: #F6F1E8; --ink: #2F2A25; --soft: #6F665C; --line: rgba(47, 42, 37, .14); --card: #FFFDF8; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #15130F; --ink: #EFE7DA; --soft: #B4A999; --line: rgba(239, 231, 218, .16); --card: #211E19; } }
+    html, body { margin: 0; height: 100%; background: var(--bg); overscroll-behavior: none; }
+    #splash {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px;
+      font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
+      color: var(--ink); transition: opacity .5s ease;
+    }
+    #splash .t { font-size: 28px; letter-spacing: 12px; padding-left: 12px; }
+    #splash .s { font: 500 10px/1 -apple-system, "Segoe UI", sans-serif; letter-spacing: 5px; color: var(--soft); }
+    #splash .slow { font: 13px/1.6 -apple-system, "PingFang SC", sans-serif; color: var(--soft); margin-top: 28px;
+      max-width: 260px; text-align: center; opacity: 0; transition: opacity .6s ease; }
+    #splash .slow.show { opacity: 1; }
+    #splash.hide { opacity: 0; pointer-events: none; }
+    .hw-card { position: fixed; left: 12px; right: 12px; z-index: 10;
+      bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 420px; margin: 0 auto; box-sizing: border-box;
+      padding: 16px 18px; border-radius: 16px; background: var(--card); color: var(--ink);
+      border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, .12);
+      font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .hw-card.top { top: calc(10px + env(safe-area-inset-top)); bottom: auto; }
+    .hw-card b { display: block; font-size: 15px; margin-bottom: 4px; }
+    .hw-card .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
+    .hw-card button { font: inherit; border-radius: 10px; padding: 7px 14px; border: 1px solid var(--line);
+      background: transparent; color: var(--ink); cursor: pointer; }
+    .hw-card button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="t">归途</div><div class="s">HOMEWARD</div>
+    <div class="slow" id="splash-slow"></div>
+  </div>
+  <script>
+    // Flutter 启动时会换掉页面的 viewport 标签（引擎自带的那份没有 viewport-fit=cover），
+    // 没有它 iPhone 报告的安全区一律是 0，底部内容就会压到横条下面：每次被换掉都补回来。
+    (function () {
+      function cover() {
+        var metas = document.querySelectorAll('meta[name="viewport"]');
+        for (var i = 0; i < metas.length; i++) {
+          var c = metas[i].getAttribute('content') || '';
+          if (c.indexOf('viewport-fit=cover') < 0) metas[i].setAttribute('content', c + (c ? ', ' : '') + 'viewport-fit=cover');
+        }
+      }
+      cover();
+      if (window.MutationObserver) {
+        new MutationObserver(cover).observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+      }
+    })();
+
+    // 网页能力桥接：Flutter 侧的 lib/web/web_env_web.dart 调用（所有网页构建都有）
+    window.hwWeb = (function () {
+      // 两个看不见的测量块，宽高分别等于左/上、右/下的安全区；尺寸一变（独立窗口启动后、转屏）就通知 Flutter
+      var probes, safeListeners = [];
+      function px(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+      function asFile(name, text) {
+        try { return new File([text], name, { type: 'application/json' }); } catch (e) { return null; }
+      }
+      function ensureProbes() {
+        if (probes) return probes;
+        function make(w, h) {
+          var d = document.createElement('div');
+          d.setAttribute('aria-hidden', 'true');
+          d.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:' + w + ';height:' + h;
+          document.body.appendChild(d);
+          return d;
+        }
+        probes = [make('env(safe-area-inset-left)', 'env(safe-area-inset-top)'),
+                  make('env(safe-area-inset-right)', 'env(safe-area-inset-bottom)')];
+        if (window.ResizeObserver) {
+          var ro = new ResizeObserver(function () {
+            for (var i = 0; i < safeListeners.length; i++) { try { safeListeners[i](); } catch (e) {} }
+          });
+          ro.observe(probes[0]); ro.observe(probes[1]);
+        }
+        return probes;
+      }
+      return {
+        safeArea: function () {
+          var p = ensureProbes(), a = getComputedStyle(p[0]), b = getComputedStyle(p[1]);
+          return [px(a.height), px(b.width), px(b.height), px(a.width)];
+        },
+        onSafeAreaChange: function (f) { ensureProbes(); safeListeners.push(f); },
+        canVibrate: function () { return typeof navigator.vibrate === 'function'; },
+        standalone: function () {
+          return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+        },
+        device: function () { return navigator.userAgent || ''; },
+        shareText: function (text) {
+          if (!navigator.share) return Promise.resolve(false);
+          return navigator.share({ text: text }).then(function () { return true; }, function () { return false; });
+        },
+        copyText: function (text) {
+          if (!navigator.clipboard) return Promise.resolve(false);
+          return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; });
+        },
+        exportText: function (name, text) {
+          var f = asFile(name, text);
+          if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
+            return navigator.share({ files: [f] }).then(function () { return true; }, function (e) {
+              return e && e.name === 'AbortError' ? false : download(name, text);
+            });
+          }
+          return Promise.resolve(download(name, text));
+          function download(n, t) {
+            try {
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(new Blob([t], { type: 'application/json' }));
+              a.download = n; document.body.appendChild(a); a.click();
+              setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+              return true;
+            } catch (e) { return false; }
+          }
+        },
+        pickTextFile: function () {
+          return new Promise(function (resolve) {
+            var input = document.createElement('input');
+            input.type = 'file'; input.accept = '.json,application/json,text/plain';
+            input.onchange = function () {
+              var f = input.files && input.files[0];
+              if (!f) { resolve(null); return; }
+              var r = new FileReader();
+              r.onload = function () { resolve(String(r.result)); };
+              r.onerror = function () { resolve(null); };
+              r.readAsText(f);
+            };
+            input.click();
+          });
+        }
+      };
+    })();
+
+    // 首帧出来后收起启动画面；首次打开下载较慢时说明原因
+    (function () {
+      var zh = /^zh/i.test(navigator.language || 'zh');
+      var hant = /^zh-(TW|HK|MO|Hant)/i.test(navigator.language || '');
+      var slow = setTimeout(function () {
+        var el = document.getElementById('splash-slow');
+        if (!el) return;
+        el.textContent = hant ? '第一次打開要下載約 10 MB，請稍候。之後打開會快很多。'
+          : zh ? '第一次打开要下载约 10 MB，请稍候。之后打开会快很多。'
+          : 'The first launch downloads about 10 MB. Later launches are much faster.';
+        el.classList.add('show');
+      }, 4000);
+      window.addEventListener('flutter-first-frame', function () {
+        clearTimeout(slow);
+        var s = document.getElementById('splash');
+        if (s) { s.classList.add('hide'); setTimeout(function () { s.remove(); }, 600); }
+      });
+    })();
+  </script>
+  <!-- 公网内测版：构建脚本（tool/web/pwa_finalize.py）把下一行换成内测信息；其他网页构建保持为 null，下面整段不生效 -->
+  <script>window.hwBeta = {"id": "web-beta.1-3231ebe"};</script>
+  <script>
+    (function () {
+      var beta = window.hwBeta;
+      if (!beta) return;
+      var lang = navigator.language || 'zh';
+      var T = /^zh-(TW|HK|MO|Hant)/i.test(lang) ? {
+        update: '歸途有新版本', updateBody: '更新只換程式，你的資料會保留。', now: '現在更新', later: '稍後',
+        a2hs: '先加到主畫面再開始', a2hsBody: '點 Safari 網址列裡的「≡」→「分享」，展開更多選項後點「加入主畫面」；較早的 iOS 點底部的分享按鈕，再選「加入主畫面」。從主畫面打開的歸途會全螢幕執行；在瀏覽器分頁裡記下的資料不會跟過去。',
+        a2hsAndroid: '把歸途安裝到主畫面', install: '安裝', gotIt: '知道了', stay: '先在瀏覽器裡看看'
+      } : /^zh/i.test(lang) ? {
+        update: '归途有新版本', updateBody: '更新只换程序，你的数据会保留。', now: '现在更新', later: '稍后',
+        a2hs: '先添加到主屏幕再开始', a2hsBody: '点 Safari 地址栏里的「≡」→「共享」→「查看更多」→「添加到主屏幕」；较早的 iOS 点底部的分享按钮，再选「添加到主屏幕」。从主屏幕打开的归途会全屏运行；在浏览器标签页里记下的数据不会跟过去。',
+        a2hsAndroid: '把归途安装到主屏幕', install: '安装', gotIt: '知道了', stay: '先在浏览器里看看'
+      } : {
+        update: 'A new version of Homeward is ready', updateBody: 'Updating replaces the app only; your data stays.', now: 'Update now', later: 'Later',
+        a2hs: 'Add to Home Screen first', a2hsBody: 'In Safari, tap ≡ in the address bar → Share → View More → Add to Home Screen (older iOS: the Share button at the bottom, then Add to Home Screen). Homeward opens full screen from there; data entered in a browser tab does not move over.',
+        a2hsAndroid: 'Install Homeward on your home screen', install: 'Install', gotIt: 'Got it', stay: 'Look around in the browser first'
+      };
+
+      function card(title, body, buttons, top) {
+        var el = document.createElement('div');
+        el.className = 'hw-card' + (top ? ' top' : '');
+        el.setAttribute('role', 'dialog');
+        var b = document.createElement('b'); b.textContent = title; el.appendChild(b);
+        var p = document.createElement('div'); p.textContent = body; el.appendChild(p);
+        var row = document.createElement('div'); row.className = 'row';
+        buttons.forEach(function (x) {
+          var btn = document.createElement('button');
+          btn.textContent = x[0]; if (x[2]) btn.className = 'primary';
+          btn.onclick = function () { el.remove(); if (x[1]) x[1](); };
+          row.appendChild(btn);
+        });
+        el.appendChild(row);
+        document.body.appendChild(el);
+        return el;
+      }
+
+      var standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+      var ua = navigator.userAgent || '';
+      var ios = !/Android/i.test(ua) && (/iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+      function seen(key) { try { return localStorage.getItem(key) === '1'; } catch (e) { return false; } }
+      function mark(key) { try { localStorage.setItem(key, '1'); } catch (e) {} }
+
+      // 1. iPhone 的 Safari：先加到主屏幕（浏览器分页与主屏幕 App 的数据是分开保存的）
+      window.addEventListener('flutter-first-frame', function () {
+        if (ios && !standalone && !seen('hw.a2hs.dismissed')) {
+          card(T.a2hs, T.a2hsBody, [[T.stay, function () { mark('hw.a2hs.dismissed'); }]]);
+        }
+      });
+      // Android 的 Chrome：提供安装按钮
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        if (seen('hw.install.dismissed')) return;
+        card(T.a2hsAndroid, '', [[T.later, function () { mark('hw.install.dismissed'); }], [T.install, function () { e.prompt(); }, true]]);
+      });
+
+      // 2. 本地数据：请求持久保存，减少浏览器在空间紧张时清理的可能
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+      // 3. 声音跟随静音开关、与正在播放的音乐混音（与 iPhone 版一致）
+      try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
+
+      // 4. 离线缓存与更新：新版本在后台下好，由你决定什么时候换（换的只是程序，数据在浏览器的本地存储里不受影响）
+      if (!('serviceWorker' in navigator)) return;
+      var accepted = false; // 只有你点了「现在更新」才重新载入；第一次访问时缓存接管页面不会打断你
+      window.addEventListener('flutter-first-frame', function () {
+        navigator.serviceWorker.register('sw.js').then(function (reg) {
+          function offer(worker) {
+            card(T.update, T.updateBody, [[T.later, null], [T.now, function () { accepted = true; worker.postMessage('skipWaiting'); }, true]], true);
+          }
+          function track(w) {
+            if (!w) return;
+            w.addEventListener('statechange', function () {
+              if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w);
+            });
+          }
+          if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+          track(reg.installing); // 注册时新版本可能已经在安装：也要等它装好后提示
+          reg.addEventListener('updatefound', function () { track(reg.installing); });
+          document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') reg.update().catch(function () {});
+          });
+          // 第一次打开时，页面自己已经下载过的文件交给离线缓存，之后断网也能打开
+          navigator.serviceWorker.ready.then(function (r) {
+            var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; })
+              .filter(function (u) { return u.indexOf(location.origin) === 0; });
+            if (r.active) r.active.postMessage({ type: 'cache', urls: urls });
+          });
+        }).catch(function () {});
+        var reloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!accepted || reloaded) return;
+          reloaded = true;
+          location.reload();
+        });
+      });
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
